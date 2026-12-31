@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -9,8 +10,114 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await MobileAds.instance.initialize();
+  AdManager.instance.loadInterstitialAd();
+  AdManager.instance.loadRewardedAd();
   runApp(const QuickCompressApp());
+}
+
+class AdManager {
+  AdManager._();
+  static final AdManager instance = AdManager._();
+
+  // Official Google AdMob Test IDs (Live launch se pehle apni real IDs se replace karein)
+  static const String _interstitialUnitId =
+      'ca-app-pub-3940256099942544/1033173712';
+  static const String _rewardedUnitId =
+      'ca-app-pub-3940256099942544/5224354917';
+
+  InterstitialAd? _interstitialAd;
+  RewardedAd? _rewardedAd;
+
+  void loadInterstitialAd() {
+    InterstitialAd.load(
+      adUnitId: _interstitialUnitId,
+      request: const AdRequest(),
+      adLoadCallback: InterstitialAdLoadCallback(
+        onAdLoaded: (ad) {
+          _interstitialAd = ad;
+        },
+        onAdFailedToLoad: (error) {
+          _interstitialAd = null;
+        },
+      ),
+    );
+  }
+
+  void showInterstitialAd({VoidCallback? onDone}) {
+    if (_interstitialAd == null) {
+      loadInterstitialAd();
+      onDone?.call();
+      return;
+    }
+
+    _interstitialAd!.fullScreenContentCallback = FullScreenContentCallback(
+      onAdDismissedFullScreenContent: (ad) {
+        ad.dispose();
+        _interstitialAd = null;
+        loadInterstitialAd();
+        onDone?.call();
+      },
+      onAdFailedToShowFullScreenContent: (ad, error) {
+        ad.dispose();
+        _interstitialAd = null;
+        loadInterstitialAd();
+        onDone?.call();
+      },
+    );
+
+    _interstitialAd!.show();
+  }
+
+  void loadRewardedAd() {
+    RewardedAd.load(
+      adUnitId: _rewardedUnitId,
+      request: const AdRequest(),
+      rewardedAdLoadCallback: RewardedAdLoadCallback(
+        onAdLoaded: (ad) {
+          _rewardedAd = ad;
+        },
+        onAdFailedToLoad: (error) {
+          _rewardedAd = null;
+        },
+      ),
+    );
+  }
+
+  void showRewardedAd({required VoidCallback onRewardEarned}) {
+    if (_rewardedAd == null) {
+      loadRewardedAd();
+      // Fallback: agar ad available nahi hai toh user ka kaam na ruke
+      onRewardEarned();
+      return;
+    }
+
+    bool rewardGiven = false;
+    _rewardedAd!.fullScreenContentCallback = FullScreenContentCallback(
+      onAdDismissedFullScreenContent: (ad) {
+        ad.dispose();
+        _rewardedAd = null;
+        loadRewardedAd();
+        if (rewardGiven) {
+          onRewardEarned();
+        }
+      },
+      onAdFailedToShowFullScreenContent: (ad, error) {
+        ad.dispose();
+        _rewardedAd = null;
+        loadRewardedAd();
+        onRewardEarned();
+      },
+    );
+
+    _rewardedAd!.show(
+      onUserEarnedReward: (ad, reward) {
+        rewardGiven = true;
+      },
+    );
+  }
 }
 
 class QuickCompressApp extends StatelessWidget {
@@ -171,6 +278,9 @@ class _PhotoCompressorTabState extends State<PhotoCompressorTab> {
         _compressedFile = outFile;
         _compressedSize = resultBytes.lengthInBytes;
       });
+
+      // Task complete hone par Interstitial Ad show karein
+      AdManager.instance.showInterstitialAd();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -353,6 +463,21 @@ class _ImageToPdfTabState extends State<ImageToPdfTab> {
     });
   }
 
+  void _onCreatePdfPressed() {
+    if (_selectedImages.isEmpty) return;
+
+    // 3 se zyada pages ke liye Rewarded Ad show karein
+    if (_selectedImages.length > 3) {
+      AdManager.instance.showRewardedAd(
+        onRewardEarned: () {
+          if (mounted) _generatePdf();
+        },
+      );
+    } else {
+      _generatePdf();
+    }
+  }
+
   Future<void> _generatePdf() async {
     if (_selectedImages.isEmpty) return;
     setState(() => _isGenerating = true);
@@ -414,6 +539,8 @@ class _ImageToPdfTabState extends State<ImageToPdfTab> {
 
   @override
   Widget build(BuildContext context) {
+    final bool needsRewardAd = _selectedImages.length > 3;
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -510,16 +637,24 @@ class _ImageToPdfTabState extends State<ImageToPdfTab> {
                 FilledButton.icon(
                   onPressed: (_selectedImages.isEmpty || _isGenerating)
                       ? null
-                      : _generatePdf,
+                      : _onCreatePdfPressed,
                   icon: _isGenerating
                       ? const SizedBox(
                           width: 18,
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Icon(Icons.picture_as_pdf),
+                      : Icon(
+                          needsRewardAd
+                              ? Icons.play_circle_outline
+                              : Icons.picture_as_pdf,
+                        ),
                   label: Text(
-                    _isGenerating ? 'PDF ban raha hai...' : 'Create PDF',
+                    _isGenerating
+                        ? 'PDF ban raha hai...'
+                        : needsRewardAd
+                            ? 'Watch Ad & Create PDF (${_selectedImages.length} pages)'
+                            : 'Create PDF',
                   ),
                 ),
               ],
