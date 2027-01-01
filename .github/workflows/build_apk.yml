@@ -35,15 +35,64 @@ jobs:
             mv main.dart.bak lib/main.dart
           fi
 
-      - name: Add AdMob Test App ID to AndroidManifest
+      - name: Generate App Icon PNG if missing
         run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if ! grep -q "com.google.android.gms.ads.APPLICATION_ID" "$MANIFEST"; then
-            sed -i 's|</application>|    <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-3940256099942544~3347511713"/>\n    </application>|' "$MANIFEST"
-          fi
+          python3 -m pip install --quiet pillow
+          python3 - << 'EOF'
+          import os
+          from PIL import Image, ImageDraw
+
+          os.makedirs("assets", exist_ok=True)
+          if not os.path.exists("assets/icon.png"):
+              size = 512
+              img = Image.new("RGBA", (size, size), (63, 81, 181, 255))
+              draw = ImageDraw.Draw(img)
+
+              # Document shape
+              draw.rounded_rectangle([146, 116, 366, 396], radius=28, fill=(255, 255, 255, 255))
+              # Inner photo box
+              draw.rounded_rectangle([186, 196, 326, 316], radius=14, fill=(63, 81, 181, 255))
+              # Mountain + sun inside photo box
+              draw.polygon([(200, 304), (242, 250), (280, 304)], fill=(255, 255, 255, 255))
+              draw.polygon([(256, 304), (290, 266), (314, 304)], fill=(220, 230, 255, 255))
+              draw.ellipse([284, 214, 308, 238], fill=(255, 255, 255, 255))
+
+              # Top down-arrow (compress)
+              draw.rectangle([240, 48, 272, 108], fill=(255, 255, 255, 255))
+              draw.polygon([(210, 104), (302, 104), (256, 152)], fill=(255, 255, 255, 255))
+
+              # Bottom up-arrow (compress)
+              draw.rectangle([240, 404, 272, 464], fill=(255, 255, 255, 255))
+              draw.polygon([(210, 408), (302, 408), (256, 360)], fill=(255, 255, 255, 255))
+
+              img.save("assets/icon.png")
+              print("Generated assets/icon.png")
+          EOF
+
+      - name: Update App Name and AdMob Test ID in AndroidManifest
+        run: |
+          python3 - << 'EOF'
+          import re
+          path = "android/app/src/main/AndroidManifest.xml"
+          with open(path, "r") as f:
+              content = f.read()
+
+          content = re.sub(r'android:label="[^"]*"', 'android:label="SnapPDF &amp; KB"', content, count=1)
+
+          meta_tag = '        <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-3940256099942544~3347511713"/>\n'
+          if "com.google.android.gms.ads.APPLICATION_ID" not in content:
+              content = content.replace("</application>", meta_tag + "    </application>")
+
+          with open(path, "w") as f:
+              f.write(content)
+          print("AndroidManifest.xml updated successfully.")
+          EOF
 
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Generate Launcher Icons
+        run: dart run flutter_launcher_icons
 
       - name: Build Release APK
         run: flutter build apk --release
@@ -51,5 +100,5 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: QuickCompress-PDF-APK
+          name: SnapPDF-KB-APK
           path: build/app/outputs/flutter-apk/app-release.apk
