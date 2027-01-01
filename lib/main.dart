@@ -10,19 +10,27 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
-void main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  await MobileAds.instance.initialize();
-  AdManager.instance.loadInterstitialAd();
-  AdManager.instance.loadRewardedAd();
-  runApp(const QuickCompressApp());
+  runApp(const SnapPdfApp());
+  _initAdsSafely();
+}
+
+Future<void> _initAdsSafely() async {
+  try {
+    await MobileAds.instance.initialize();
+    AdManager.instance.loadInterstitialAd();
+    AdManager.instance.loadRewardedAd();
+  } catch (e) {
+    debugPrint('AdMob init skipped: $e');
+  }
 }
 
 class AdManager {
   AdManager._();
   static final AdManager instance = AdManager._();
 
-  // Official Google AdMob Test IDs (Live launch se pehle apni real IDs se replace karein)
+  // Official Google AdMob Test IDs
   static const String _interstitialUnitId =
       'ca-app-pub-3940256099942544/1033173712';
   static const String _rewardedUnitId =
@@ -36,12 +44,8 @@ class AdManager {
       adUnitId: _interstitialUnitId,
       request: const AdRequest(),
       adLoadCallback: InterstitialAdLoadCallback(
-        onAdLoaded: (ad) {
-          _interstitialAd = ad;
-        },
-        onAdFailedToLoad: (error) {
-          _interstitialAd = null;
-        },
+        onAdLoaded: (ad) => _interstitialAd = ad,
+        onAdFailedToLoad: (error) => _interstitialAd = null,
       ),
     );
   }
@@ -76,12 +80,8 @@ class AdManager {
       adUnitId: _rewardedUnitId,
       request: const AdRequest(),
       rewardedAdLoadCallback: RewardedAdLoadCallback(
-        onAdLoaded: (ad) {
-          _rewardedAd = ad;
-        },
-        onAdFailedToLoad: (error) {
-          _rewardedAd = null;
-        },
+        onAdLoaded: (ad) => _rewardedAd = ad,
+        onAdFailedToLoad: (error) => _rewardedAd = null,
       ),
     );
   }
@@ -89,7 +89,6 @@ class AdManager {
   void showRewardedAd({required VoidCallback onRewardEarned}) {
     if (_rewardedAd == null) {
       loadRewardedAd();
-      // Fallback: agar ad available nahi hai toh user ka kaam na ruke
       onRewardEarned();
       return;
     }
@@ -100,9 +99,7 @@ class AdManager {
         ad.dispose();
         _rewardedAd = null;
         loadRewardedAd();
-        if (rewardGiven) {
-          onRewardEarned();
-        }
+        if (rewardGiven) onRewardEarned();
       },
       onAdFailedToShowFullScreenContent: (ad, error) {
         ad.dispose();
@@ -113,20 +110,18 @@ class AdManager {
     );
 
     _rewardedAd!.show(
-      onUserEarnedReward: (ad, reward) {
-        rewardGiven = true;
-      },
+      onUserEarnedReward: (ad, reward) => rewardGiven = true,
     );
   }
 }
 
-class QuickCompressApp extends StatelessWidget {
-  const QuickCompressApp({super.key});
+class SnapPdfApp extends StatelessWidget {
+  const SnapPdfApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'QuickCompress & PDF',
+      title: 'SnapPDF & KB',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
@@ -189,7 +184,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text(
-          'QuickCompress & PDF',
+          'SnapPDF & KB',
           style: TextStyle(fontWeight: FontWeight.w600),
         ),
         centerTitle: false,
@@ -279,7 +274,6 @@ class _PhotoCompressorTabState extends State<PhotoCompressorTab> {
         _compressedSize = resultBytes.lengthInBytes;
       });
 
-      // Task complete hone par Interstitial Ad show karein
       AdManager.instance.showInterstitialAd();
     } catch (e) {
       if (!mounted) return;
@@ -295,7 +289,7 @@ class _PhotoCompressorTabState extends State<PhotoCompressorTab> {
     if (_compressedFile == null) return;
     await Share.shareXFiles(
       [XFile(_compressedFile!.path)],
-      text: 'Compressed with QuickCompress & PDF',
+      text: 'Compressed with SnapPDF & KB',
     );
   }
 
@@ -466,7 +460,6 @@ class _ImageToPdfTabState extends State<ImageToPdfTab> {
   void _onCreatePdfPressed() {
     if (_selectedImages.isEmpty) return;
 
-    // 3 se zyada pages ke liye Rewarded Ad show karein
     if (_selectedImages.length > 3) {
       AdManager.instance.showRewardedAd(
         onRewardEarned: () {
@@ -510,7 +503,7 @@ class _ImageToPdfTabState extends State<ImageToPdfTab> {
       final pdfBytes = await pdf.save();
       final dir = await getTemporaryDirectory();
       final fileName =
-          'QuickPDF_${DateTime.now().millisecondsSinceEpoch}.pdf';
+          'SnapPDF_${DateTime.now().millisecondsSinceEpoch}.pdf';
       final outFile = File('${dir.path}/$fileName');
       await outFile.writeAsBytes(pdfBytes);
 
@@ -533,7 +526,7 @@ class _ImageToPdfTabState extends State<ImageToPdfTab> {
     if (_generatedPdf == null) return;
     await Share.shareXFiles(
       [XFile(_generatedPdf!.path)],
-      text: 'PDF created with QuickCompress & PDF',
+      text: 'PDF created with SnapPDF & KB',
     );
   }
 
