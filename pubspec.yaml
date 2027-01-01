@@ -1,7 +1,7 @@
 name: quick_pdf_compress
 description: Offline Photo KB Compressor and Image to PDF Converter.
 publish_to: 'none'
-version: 1.0.1+2
+version: 1.0.2+3
 
 environment:
   sdk: '>=3.2.0 <4.0.0'
@@ -14,7 +14,6 @@ dependencies:
   pdf: ^3.11.1
   path_provider: ^2.1.5
   share_plus: ^10.1.4
-  google_mobile_ads: ^9.3.0
 
 dev_dependencies:
   flutter_test:
