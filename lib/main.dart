@@ -132,20 +132,151 @@ class SnapPdfApp extends StatelessWidget {
   }
 }
 
-class _CompressRequest {
+class _ProcessRequest {
   final Uint8List bytes;
   final int targetKb;
-  const _CompressRequest(this.bytes, this.targetKb);
+  final bool autoCrop;
+  final bool compress;
+  const _ProcessRequest(
+    this.bytes, {
+    this.targetKb = 220,
+    this.autoCrop = false,
+    this.compress = true,
+  });
 }
 
-Uint8List _compressToTargetKb(_CompressRequest req) {
+img.Image _autoCropDocument(img.Image src) {
+  final img.Image oriented = img.bakeOrientation(src);
+  if (oriented.width < 120 || oriented.height < 120) return oriented;
+
+  final int sampleW = oriented.width > 240 ? 240 : oriented.width;
+  final img.Image small = img.copyResize(oriented, width: sampleW);
+  final int w = small.width;
+  final int h = small.height;
+
+  // Border pixels se background color ka average nikalen
+  double bgR = 0, bgG = 0, bgB = 0;
+  int bgCount = 0;
+  for (int x = 0; x < w; x++) {
+    final pTop = small.getPixel(x, 0);
+    final pBot = small.getPixel(x, h - 1);
+    bgR += pTop.r + pBot.r;
+    bgG += pTop.g + pBot.g;
+    bgB += pTop.b + pBot.b;
+    bgCount += 2;
+  }
+  for (int y = 1; y < h - 1; y++) {
+    final pLeft = small.getPixel(0, y);
+    final pRight = small.getPixel(w - 1, y);
+    bgR += pLeft.r + pRight.r;
+    bgG += pLeft.g + pRight.g;
+    bgB += pLeft.b + pRight.b;
+    bgCount += 2;
+  }
+  bgR /= bgCount;
+  bgG /= bgCount;
+  bgB /= bgCount;
+
+  bool isForeground(int x, int y) {
+    final p = small.getPixel(x, y);
+    final dr = (p.r - bgR).abs();
+    final dg = (p.g - bgG).abs();
+    final db = (p.b - bgB).abs();
+    return (dr + dg + db) > 85;
+  }
+
+  int top = 0;
+  for (int y = 0; y < h; y++) {
+    int fg = 0;
+    for (int x = 0; x < w; x++) {
+      if (isForeground(x, y)) fg++;
+    }
+    if (fg > w * 0.12) {
+      top = y;
+      break;
+    }
+  }
+
+  int bottom = h - 1;
+  for (int y = h - 1; y >= top; y--) {
+    int fg = 0;
+    for (int x = 0; x < w; x++) {
+      if (isForeground(x, y)) fg++;
+    }
+    if (fg > w * 0.12) {
+      bottom = y;
+      break;
+    }
+  }
+
+  int left = 0;
+  for (int x = 0; x < w; x++) {
+    int fg = 0;
+    for (int y = top; y <= bottom; y++) {
+      if (isForeground(x, y)) fg++;
+    }
+    if (fg > (bottom - top + 1) * 0.12) {
+      left = x;
+      break;
+    }
+  }
+
+  int right = w - 1;
+  for (int x = w - 1; x >= left; x--) {
+    int fg = 0;
+    for (int y = top; y <= bottom; y++) {
+      if (isForeground(x, y)) fg++;
+    }
+    if (fg > (bottom - top + 1) * 0.12) {
+      right = x;
+      break;
+    }
+  }
+
+  // Thoda sa safety padding rakhen taaki document ke edges na katen
+  final int padX = (w * 0.015).round();
+  final int padY = (h * 0.015).round();
+  left = (left - padX).clamp(0, w - 1);
+  right = (right + padX).clamp(0, w - 1);
+  top = (top - padY).clamp(0, h - 1);
+  bottom = (bottom + padY).clamp(0, h - 1);
+
+  final double cropWRatio = (right - left + 1) / w;
+  final double cropHRatio = (bottom - top + 1) / h;
+
+  // Safety check: agar crop area bahut chhota ya almost full image ho toh original rakhen
+  if (cropWRatio < 0.35 || cropHRatio < 0.35) return oriented;
+  if (cropWRatio * cropHRatio > 0.96) return oriented;
+
+  final double scaleX = oriented.width / w;
+  final double scaleY = oriented.height / h;
+
+  final int origX = (left * scaleX).round().clamp(0, oriented.width - 1);
+  final int origY = (top * scaleY).round().clamp(0, oriented.height - 1);
+  final int origW = ((right - left + 1) * scaleX)
+      .round()
+      .clamp(1, oriented.width - origX);
+  final int origH = ((bottom - top + 1) * scaleY)
+      .round()
+      .clamp(1, oriented.height - origY);
+
+  return img.copyCrop(oriented, x: origX, y: origY, width: origW, height: origH);
+}
+
+Uint8List _processImage(_ProcessRequest req) {
   final img.Image? decoded = img.decodeImage(req.bytes);
   if (decoded == null) {
     throw Exception('Image read nahi ho paayi.');
   }
 
+  img.Image working =
+      req.autoCrop ? _autoCropDocument(decoded) : img.bakeOrientation(decoded);
+
+  if (!req.compress) {
+    return img.encodeJpg(working, quality: 92);
+  }
+
   final int targetBytes = req.targetKb * 1024;
-  img.Image working = decoded;
   int quality = 88;
   Uint8List output = img.encodeJpg(working, quality: quality);
 
@@ -230,6 +361,7 @@ class _PhotoCompressorTabState extends State<PhotoCompressorTab> {
   File? _originalFile;
   int _originalSize = 0;
   int _selectedTargetKb = 100;
+  bool _autoCrop = true;
 
   File? _compressedFile;
   int _compressedSize = 0;
@@ -258,8 +390,13 @@ class _PhotoCompressorTabState extends State<PhotoCompressorTab> {
     try {
       final rawBytes = await _originalFile!.readAsBytes();
       final resultBytes = await compute(
-        _compressToTargetKb,
-        _CompressRequest(rawBytes, _selectedTargetKb),
+        _processImage,
+        _ProcessRequest(
+          rawBytes,
+          targetKb: _selectedTargetKb,
+          autoCrop: _autoCrop,
+          compress: true,
+        ),
       );
 
       final dir = await getTemporaryDirectory();
@@ -313,7 +450,7 @@ class _PhotoCompressorTabState extends State<PhotoCompressorTab> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Text(
-                  '1. Photo Chuno',
+                  '1. Photo / Document Chuno',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 12),
@@ -371,7 +508,19 @@ class _PhotoCompressorTabState extends State<PhotoCompressorTab> {
                     );
                   }).toList(),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Auto-Crop Document'),
+                  subtitle: const Text(
+                    'Extra background hata kar sahi length aur height set karega',
+                  ),
+                  value: _autoCrop,
+                  onChanged: _isProcessing
+                      ? null
+                      : (val) => setState(() => _autoCrop = val),
+                ),
+                const SizedBox(height: 8),
                 FilledButton.icon(
                   onPressed: (_originalFile == null || _isProcessing)
                       ? null
@@ -385,7 +534,7 @@ class _PhotoCompressorTabState extends State<PhotoCompressorTab> {
                       : const Icon(Icons.bolt),
                   label: Text(
                     _isProcessing
-                        ? 'Compress ho raha hai...'
+                        ? 'Process ho raha hai...'
                         : 'Compress to $_selectedTargetKb KB',
                   ),
                 ),
@@ -403,16 +552,26 @@ class _PhotoCompressorTabState extends State<PhotoCompressorTab> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Text(
-                    'Ready! Compressed File',
+                    'Ready! Processed File',
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
                       color: Colors.green,
                     ),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.file(
+                      _compressedFile!,
+                      height: 180,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   Text(
                     'Before: ${_formatSize(_originalSize)}  ->  After: ${_formatSize(_compressedSize)}',
+                    textAlign: TextAlign.center,
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 12),
@@ -441,6 +600,7 @@ class ImageToPdfTab extends StatefulWidget {
 class _ImageToPdfTabState extends State<ImageToPdfTab> {
   final ImagePicker _picker = ImagePicker();
   final List<File> _selectedImages = [];
+  bool _autoCropPages = true;
   bool _compressPages = true;
   bool _isGenerating = false;
   File? _generatedPdf;
@@ -480,10 +640,15 @@ class _ImageToPdfTabState extends State<ImageToPdfTab> {
 
       for (final file in _selectedImages) {
         Uint8List bytes = await file.readAsBytes();
-        if (_compressPages) {
+        if (_autoCropPages || _compressPages) {
           bytes = await compute(
-            _compressToTargetKb,
-            _CompressRequest(bytes, 220),
+            _processImage,
+            _ProcessRequest(
+              bytes,
+              targetKb: 220,
+              autoCrop: _autoCropPages,
+              compress: _compressPages,
+            ),
           );
         }
         final pwImage = pw.MemoryImage(bytes);
@@ -617,6 +782,17 @@ class _ImageToPdfTabState extends State<ImageToPdfTab> {
                   label: const Text('Photos Add Karo'),
                 ),
                 const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Auto-Crop Document'),
+                  subtitle: const Text(
+                    'Document ke extra borders hata kar sahi size par crop karega',
+                  ),
+                  value: _autoCropPages,
+                  onChanged: _isGenerating
+                      ? null
+                      : (val) => setState(() => _autoCropPages = val),
+                ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Small PDF Size Mode'),
