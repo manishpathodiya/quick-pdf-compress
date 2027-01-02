@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:gal/gal.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -13,6 +14,8 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const SnapPdfApp());
 }
+
+enum DocFilter { original, magicColor, bwScan, hdSharpen }
 
 class SnapPdfApp extends StatelessWidget {
   const SnapPdfApp({super.key});
@@ -36,23 +39,39 @@ class _ProcessRequest {
   final int targetKb;
   final bool autoCrop;
   final bool compress;
+  final DocFilter filter;
+  final int rotateTurns;
+
   const _ProcessRequest(
     this.bytes, {
     this.targetKb = 220,
     this.autoCrop = false,
     this.compress = true,
+    this.filter = DocFilter.original,
+    this.rotateTurns = 0,
   });
 }
 
+/// Smart Edge + Border Difference Auto-Crop (works even on light tables)
 img.Image _autoCropDocument(img.Image src) {
   final img.Image oriented = img.bakeOrientation(src);
   if (oriented.width < 120 || oriented.height < 120) return oriented;
 
-  final int sampleW = oriented.width > 240 ? 240 : oriented.width;
+  final int sampleW = oriented.width > 300 ? 300 : oriented.width;
   final img.Image small = img.copyResize(oriented, width: sampleW);
   final int w = small.width;
   final int h = small.height;
 
+  // Compute grayscale luminance grid
+  final List<double> lum = List<double>.filled(w * h, 0);
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++) {
+      final p = small.getPixel(x, y);
+      lum[y * w + x] = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
+    }
+  }
+
+  // Border average luminance & color
   double bgR = 0, bgG = 0, bgB = 0;
   int bgCount = 0;
   for (int x = 0; x < w; x++) {
@@ -75,74 +94,82 @@ img.Image _autoCropDocument(img.Image src) {
   bgG /= bgCount;
   bgB /= bgCount;
 
-  bool isForeground(int x, int y) {
+  // Detect strong edges (gradient) OR color difference from border
+  bool isDocPixel(int x, int y) {
     final p = small.getPixel(x, y);
-    final dr = (p.r - bgR).abs();
-    final dg = (p.g - bgG).abs();
-    final db = (p.b - bgB).abs();
-    return (dr + dg + db) > 85;
+    final colorDiff =
+        (p.r - bgR).abs() + (p.g - bgG).abs() + (p.b - bgB).abs();
+    if (colorDiff > 42) return true;
+
+    if (x > 0 && x < w - 1 && y > 0 && y < h - 1) {
+      final gx = (lum[y * w + (x + 1)] - lum[y * w + (x - 1)]).abs();
+      final gy = (lum[(y + 1) * w + x] - lum[(y - 1) * w + x]).abs();
+      if (gx + gy > 22) return true;
+    }
+    return false;
   }
 
   int top = 0;
-  for (int y = 0; y < h; y++) {
-    int fg = 0;
-    for (int x = 0; x < w; x++) {
-      if (isForeground(x, y)) fg++;
+  for (int y = 2; y < h - 2; y++) {
+    int count = 0;
+    for (int x = 2; x < w - 2; x++) {
+      if (isDocPixel(x, y)) count++;
     }
-    if (fg > w * 0.12) {
+    if (count > w * 0.14) {
       top = y;
       break;
     }
   }
 
   int bottom = h - 1;
-  for (int y = h - 1; y >= top; y--) {
-    int fg = 0;
-    for (int x = 0; x < w; x++) {
-      if (isForeground(x, y)) fg++;
+  for (int y = h - 3; y >= top; y--) {
+    int count = 0;
+    for (int x = 2; x < w - 2; x++) {
+      if (isDocPixel(x, y)) count++;
     }
-    if (fg > w * 0.12) {
+    if (count > w * 0.14) {
       bottom = y;
       break;
     }
   }
 
   int left = 0;
-  for (int x = 0; x < w; x++) {
-    int fg = 0;
+  for (int x = 2; x < w - 2; x++) {
+    int count = 0;
     for (int y = top; y <= bottom; y++) {
-      if (isForeground(x, y)) fg++;
+      if (isDocPixel(x, y)) count++;
     }
-    if (fg > (bottom - top + 1) * 0.12) {
+    if (count > (bottom - top + 1) * 0.14) {
       left = x;
       break;
     }
   }
 
   int right = w - 1;
-  for (int x = w - 1; x >= left; x--) {
-    int fg = 0;
+  for (int x = w - 3; x >= left; x--) {
+    int count = 0;
     for (int y = top; y <= bottom; y++) {
-      if (isForeground(x, y)) fg++;
+      if (isDocPixel(x, y)) count++;
     }
-    if (fg > (bottom - top + 1) * 0.12) {
+    if (count > (bottom - top + 1) * 0.14) {
       right = x;
       break;
     }
   }
 
-  final int padX = (w * 0.015).round();
-  final int padY = (h * 0.015).round();
-  left = (left - padX).clamp(0, w - 1);
-  right = (right + padX).clamp(0, w - 1);
-  top = (top - padY).clamp(0, h - 1);
-  bottom = (bottom + padY).clamp(0, h - 1);
+  // Slight inward trim to remove outer shadow edge cleanly
+  final int trimX = (w * 0.008).round();
+  final int trimY = (h * 0.008).round();
+  left = (left + trimX).clamp(0, w - 1);
+  right = (right - trimX).clamp(left + 1, w - 1);
+  top = (top + trimY).clamp(0, h - 1);
+  bottom = (bottom - trimY).clamp(top + 1, h - 1);
 
   final double cropWRatio = (right - left + 1) / w;
   final double cropHRatio = (bottom - top + 1) / h;
 
-  if (cropWRatio < 0.35 || cropHRatio < 0.35) return oriented;
-  if (cropWRatio * cropHRatio > 0.96) return oriented;
+  if (cropWRatio < 0.30 || cropHRatio < 0.30) return oriented;
+  if (cropWRatio * cropHRatio > 0.97) return oriented;
 
   final double scaleX = oriented.width / w;
   final double scaleY = oriented.height / h;
@@ -159,6 +186,29 @@ img.Image _autoCropDocument(img.Image src) {
   return img.copyCrop(oriented, x: origX, y: origY, width: origW, height: origH);
 }
 
+img.Image _applyFilter(img.Image src, DocFilter filter) {
+  switch (filter) {
+    case DocFilter.original:
+      return src;
+    case DocFilter.magicColor:
+      return img.adjustColor(
+        src,
+        contrast: 1.35,
+        brightness: 1.08,
+        saturation: 1.25,
+      );
+    case DocFilter.bwScan:
+      final gray = img.grayscale(src);
+      return img.adjustColor(gray, contrast: 1.75, brightness: 1.12);
+    case DocFilter.hdSharpen:
+      final sharp = img.convolution(
+        src,
+        filter: [0, -1, 0, -1, 5, -1, 0, -1, 0],
+      );
+      return img.adjustColor(sharp, contrast: 1.15, brightness: 1.04);
+  }
+}
+
 Uint8List _processImage(_ProcessRequest req) {
   final img.Image? decoded = img.decodeImage(req.bytes);
   if (decoded == null) {
@@ -167,6 +217,12 @@ Uint8List _processImage(_ProcessRequest req) {
 
   img.Image working =
       req.autoCrop ? _autoCropDocument(decoded) : img.bakeOrientation(decoded);
+
+  if (req.rotateTurns % 4 != 0) {
+    working = img.copyRotate(working, angle: (req.rotateTurns % 4) * 90);
+  }
+
+  working = _applyFilter(working, req.filter);
 
   if (!req.compress) {
     return img.encodeJpg(working, quality: 92);
@@ -200,9 +256,7 @@ class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
   void _openTool(BuildContext context, Widget screen) {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => screen),
-    );
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
   }
 
   @override
@@ -232,11 +286,7 @@ class HomeScreen extends StatelessWidget {
             ),
             child: Row(
               children: [
-                const Icon(
-                  Icons.bolt_rounded,
-                  color: Colors.white,
-                  size: 38,
-                ),
+                const Icon(Icons.bolt_rounded, color: Colors.white, size: 38),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -252,7 +302,7 @@ class HomeScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Photo compress, Auto-Crop aur PDF banana — sab ek hi screen par.',
+                        'Auto-Crop, Magic Scan, Gallery Download aur PDF — sab ek hi screen par.',
                         style: TextStyle(
                           color: Colors.white.withOpacity(0.92),
                           fontSize: 13,
@@ -279,6 +329,20 @@ class HomeScreen extends StatelessWidget {
             childAspectRatio: 0.95,
             children: [
               _FeatureCard(
+                icon: Icons.crop_free_rounded,
+                color: Colors.teal,
+                title: 'Auto-Crop & Scan',
+                subtitle: 'Background hatao + Magic Color / B&W',
+                onTap: () => _openTool(
+                  context,
+                  const PhotoCompressorScreen(
+                    title: 'Auto-Crop & Editor',
+                    initialAutoCrop: true,
+                    compressEnabled: false,
+                  ),
+                ),
+              ),
+              _FeatureCard(
                 icon: Icons.compress_rounded,
                 color: Colors.indigo,
                 title: 'Photo KB Compress',
@@ -289,20 +353,6 @@ class HomeScreen extends StatelessWidget {
                     title: 'Photo KB Compressor',
                     initialAutoCrop: false,
                     compressEnabled: true,
-                  ),
-                ),
-              ),
-              _FeatureCard(
-                icon: Icons.crop_free_rounded,
-                color: Colors.teal,
-                title: 'Auto-Crop Document',
-                subtitle: 'Extra border hata kar sahi size set karo',
-                onTap: () => _openTool(
-                  context,
-                  const PhotoCompressorScreen(
-                    title: 'Auto-Crop Document',
-                    initialAutoCrop: true,
-                    compressEnabled: false,
                   ),
                 ),
               ),
@@ -344,11 +394,11 @@ class HomeScreen extends StatelessWidget {
                 child: Icon(Icons.auto_fix_high, color: Colors.white),
               ),
               title: const Text(
-                'Auto-Crop + KB Compress (Combo)',
+                'Auto-Crop + Magic Scan + KB',
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               subtitle: const Text(
-                'Document ko auto-crop karke seedha 100 KB ya 200 KB banao',
+                'Document crop, enhance aur 100/200 KB compress ek saath',
               ),
               trailing: const Icon(Icons.arrow_forward_ios, size: 16),
               onTap: () => _openTool(
@@ -413,10 +463,7 @@ class _FeatureCard extends StatelessWidget {
                 subtitle,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Colors.grey.shade700,
-                ),
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
               ),
             ],
           ),
@@ -451,9 +498,11 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
   int _selectedTargetKb = 100;
   late bool _autoCrop;
   late bool _compress;
+  DocFilter _selectedFilter = DocFilter.magicColor;
+  int _rotateTurns = 0;
 
-  File? _compressedFile;
-  int _compressedSize = 0;
+  File? _processedFile;
+  int _processedSize = 0;
   bool _isProcessing = false;
 
   @override
@@ -461,10 +510,13 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
     super.initState();
     _autoCrop = widget.initialAutoCrop;
     _compress = widget.compressEnabled;
+    if (!widget.initialAutoCrop) {
+      _selectedFilter = DocFilter.original;
+    }
   }
 
-  Future<void> _pickPhoto() async {
-    final XFile? picked = await _picker.pickImage(source: ImageSource.gallery);
+  Future<void> _pickPhoto(ImageSource source) async {
+    final XFile? picked = await _picker.pickImage(source: source);
     if (picked == null) return;
 
     final file = File(picked.path);
@@ -474,8 +526,9 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
     setState(() {
       _originalFile = file;
       _originalSize = size;
-      _compressedFile = null;
-      _compressedSize = 0;
+      _processedFile = null;
+      _processedSize = 0;
+      _rotateTurns = 0;
     });
   }
 
@@ -492,19 +545,21 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
           targetKb: _selectedTargetKb,
           autoCrop: _autoCrop,
           compress: _compress,
+          filter: _selectedFilter,
+          rotateTurns: _rotateTurns,
         ),
       );
 
       final dir = await getTemporaryDirectory();
       final fileName =
-          'snappdf_${_compress ? "${_selectedTargetKb}kb" : "cropped"}_${DateTime.now().millisecondsSinceEpoch}.jpg';
+          'SnapPDF_${DateTime.now().millisecondsSinceEpoch}.jpg';
       final outFile = File('${dir.path}/$fileName');
       await outFile.writeAsBytes(resultBytes);
 
       if (!mounted) return;
       setState(() {
-        _compressedFile = outFile;
-        _compressedSize = resultBytes.lengthInBytes;
+        _processedFile = outFile;
+        _processedSize = resultBytes.lengthInBytes;
       });
     } catch (e) {
       if (!mounted) return;
@@ -516,20 +571,78 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
     }
   }
 
-  Future<void> _shareCompressed() async {
-    if (_compressedFile == null) return;
+  Future<void> _downloadToGallery() async {
+    if (_processedFile == null) return;
+    try {
+      await Gal.putImage(_processedFile!.path, album: 'SnapPDF');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Photo Gallery (SnapPDF album) mein save ho gayi!'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Save karne mein error: $e')),
+      );
+    }
+  }
+
+  Future<void> _saveSinglePdf() async {
+    if (_processedFile == null) return;
+    try {
+      final bytes = await _processedFile!.readAsBytes();
+      final pdf = pw.Document();
+      final pwImage = pw.MemoryImage(bytes);
+      pdf.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(16),
+          build: (_) => pw.Center(child: pw.Image(pwImage, fit: pw.BoxFit.contain)),
+        ),
+      );
+      final pdfBytes = await pdf.save();
+      final dir = await getTemporaryDirectory();
+      final pdfFile = File(
+        '${dir.path}/SnapPDF_${DateTime.now().millisecondsSinceEpoch}.pdf',
+      );
+      await pdfFile.writeAsBytes(pdfBytes);
+      await Share.shareXFiles([XFile(pdfFile.path)], text: 'SnapPDF Document');
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('PDF error: $e')),
+      );
+    }
+  }
+
+  Future<void> _shareProcessed() async {
+    if (_processedFile == null) return;
     await Share.shareXFiles(
-      [XFile(_compressedFile!.path)],
+      [XFile(_processedFile!.path)],
       text: 'Processed with SnapPDF & KB',
     );
   }
 
   String _formatSize(int bytes) {
     final kb = bytes / 1024;
-    if (kb >= 1024) {
-      return '${(kb / 1024).toStringAsFixed(2)} MB';
-    }
+    if (kb >= 1024) return '${(kb / 1024).toStringAsFixed(2)} MB';
     return '${kb.toStringAsFixed(1)} KB';
+  }
+
+  String _filterName(DocFilter f) {
+    switch (f) {
+      case DocFilter.original:
+        return 'Original';
+      case DocFilter.magicColor:
+        return 'Magic Color';
+      case DocFilter.bwScan:
+        return 'B&W Scan';
+      case DocFilter.hdSharpen:
+        return 'HD Sharpen';
+    }
   }
 
   @override
@@ -556,7 +669,7 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
                       child: Image.file(
                         _originalFile!,
                         height: 180,
-                        fit: BoxFit.cover,
+                        fit: BoxFit.contain,
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -567,14 +680,28 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
                     ),
                     const SizedBox(height: 10),
                   ],
-                  OutlinedButton.icon(
-                    onPressed: _isProcessing ? null : _pickPhoto,
-                    icon: const Icon(Icons.photo_library_outlined),
-                    label: Text(
-                      _originalFile == null
-                          ? 'Gallery se Photo Select Karo'
-                          : 'Doosri Photo Chuno',
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _isProcessing
+                              ? null
+                              : () => _pickPhoto(ImageSource.gallery),
+                          icon: const Icon(Icons.photo_library_outlined),
+                          label: const Text('Gallery'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _isProcessing
+                              ? null
+                              : () => _pickPhoto(ImageSource.camera),
+                          icon: const Icon(Icons.camera_alt_outlined),
+                          label: const Text('Camera'),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -587,11 +714,42 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  const Text(
+                    '2. Filters & Tools',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: DocFilter.values.map((f) {
+                      return ChoiceChip(
+                        label: Text(_filterName(f)),
+                        selected: _selectedFilter == f,
+                        onSelected: _isProcessing
+                            ? null
+                            : (_) => setState(() => _selectedFilter = f),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: _isProcessing
+                            ? null
+                            : () => setState(() => _rotateTurns++),
+                        icon: const Icon(Icons.rotate_right),
+                        label: Text('Rotate (${(_rotateTurns % 4) * 90}°)'),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 20),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Auto-Crop Document'),
+                    title: const Text('Smart Auto-Crop Document'),
                     subtitle: const Text(
-                      'Extra background hata kar sahi length aur height set karega',
+                      'Edges & shadows detect karke background hatayega',
                     ),
                     value: _autoCrop,
                     onChanged: _isProcessing
@@ -608,7 +766,7 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
                         : (val) => setState(() => _compress = val),
                   ),
                   if (_compress) ...[
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     Wrap(
                       spacing: 8,
                       children: _presetKb.map((kb) {
@@ -633,20 +791,16 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
                             height: 18,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
-                        : const Icon(Icons.bolt),
+                        : const Icon(Icons.auto_fix_high),
                     label: Text(
-                      _isProcessing
-                          ? 'Process ho raha hai...'
-                          : _compress
-                              ? 'Process & Compress ($_selectedTargetKb KB)'
-                              : 'Auto-Crop Document',
+                      _isProcessing ? 'Process ho raha hai...' : 'Apply & Process',
                     ),
                   ),
                 ],
               ),
             ),
           ),
-          if (_compressedFile != null) ...[
+          if (_processedFile != null) ...[
             const SizedBox(height: 12),
             Card(
               color: Colors.green.shade50,
@@ -656,7 +810,7 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const Text(
-                      'Ready! Processed File',
+                      'Ready! Processed Document',
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
@@ -667,22 +821,42 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
                     ClipRRect(
                       borderRadius: BorderRadius.circular(10),
                       child: Image.file(
-                        _compressedFile!,
-                        height: 180,
+                        _processedFile!,
+                        height: 220,
                         fit: BoxFit.contain,
                       ),
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Before: ${_formatSize(_originalSize)}  ->  After: ${_formatSize(_compressedSize)}',
+                      'Before: ${_formatSize(_originalSize)}  ->  After: ${_formatSize(_processedSize)}',
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(height: 12),
                     FilledButton.icon(
-                      onPressed: _shareCompressed,
-                      icon: const Icon(Icons.share),
-                      label: const Text('Save ya Share Karo'),
+                      onPressed: _downloadToGallery,
+                      icon: const Icon(Icons.download_rounded),
+                      label: const Text('Download to Gallery'),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _saveSinglePdf,
+                            icon: const Icon(Icons.picture_as_pdf),
+                            label: const Text('Save as PDF'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _shareProcessed,
+                            icon: const Icon(Icons.share),
+                            label: const Text('Share'),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -716,6 +890,7 @@ class _ImageToPdfScreenState extends State<ImageToPdfScreen> {
   final List<File> _selectedImages = [];
   late bool _autoCropPages;
   late bool _compressPages;
+  DocFilter _pdfFilter = DocFilter.magicColor;
   bool _isGenerating = false;
   File? _generatedPdf;
   int _pdfSize = 0;
@@ -747,27 +922,23 @@ class _ImageToPdfScreenState extends State<ImageToPdfScreen> {
 
       for (final file in _selectedImages) {
         Uint8List bytes = await file.readAsBytes();
-        if (_autoCropPages || _compressPages) {
-          bytes = await compute(
-            _processImage,
-            _ProcessRequest(
-              bytes,
-              targetKb: 220,
-              autoCrop: _autoCropPages,
-              compress: _compressPages,
-            ),
-          );
-        }
+        bytes = await compute(
+          _processImage,
+          _ProcessRequest(
+            bytes,
+            targetKb: 220,
+            autoCrop: _autoCropPages,
+            compress: _compressPages,
+            filter: _pdfFilter,
+          ),
+        );
         final pwImage = pw.MemoryImage(bytes);
         pdf.addPage(
           pw.Page(
             pageFormat: PdfPageFormat.a4,
             margin: const pw.EdgeInsets.all(16),
-            build: (pw.Context context) {
-              return pw.Center(
-                child: pw.Image(pwImage, fit: pw.BoxFit.contain),
-              );
-            },
+            build: (_) =>
+                pw.Center(child: pw.Image(pwImage, fit: pw.BoxFit.contain)),
           ),
         );
       }
@@ -888,13 +1059,39 @@ class _ImageToPdfScreenState extends State<ImageToPdfScreen> {
                     icon: const Icon(Icons.add_photo_alternate_outlined),
                     label: const Text('Photos Add Karo'),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Original'),
+                        selected: _pdfFilter == DocFilter.original,
+                        onSelected: _isGenerating
+                            ? null
+                            : (_) =>
+                                setState(() => _pdfFilter = DocFilter.original),
+                      ),
+                      ChoiceChip(
+                        label: const Text('Magic Color'),
+                        selected: _pdfFilter == DocFilter.magicColor,
+                        onSelected: _isGenerating
+                            ? null
+                            : (_) => setState(
+                                () => _pdfFilter = DocFilter.magicColor),
+                      ),
+                      ChoiceChip(
+                        label: const Text('B&W Scan'),
+                        selected: _pdfFilter == DocFilter.bwScan,
+                        onSelected: _isGenerating
+                            ? null
+                            : (_) =>
+                                setState(() => _pdfFilter = DocFilter.bwScan),
+                      ),
+                    ],
+                  ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Auto-Crop Document'),
-                    subtitle: const Text(
-                      'Document ke extra borders hata kar sahi size par crop karega',
-                    ),
+                    title: const Text('Smart Auto-Crop Document'),
                     value: _autoCropPages,
                     onChanged: _isGenerating
                         ? null
@@ -903,8 +1100,6 @@ class _ImageToPdfScreenState extends State<ImageToPdfScreen> {
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Small PDF Size Mode'),
-                    subtitle:
-                        const Text('PDF size kam rakhta hai (fast upload)'),
                     value: _compressPages,
                     onChanged: _isGenerating
                         ? null
