@@ -62,7 +62,7 @@ class _ProcessRequest {
   });
 }
 
-/// Per-side horizontal & vertical edge-line detector (works with uneven lighting & shadows)
+/// Outermost paper-edge detector (stops at the FIRST outer boundary, never cuts into inner text/tables)
 img.Image _autoCropDocument(img.Image src) {
   final img.Image oriented = img.bakeOrientation(src);
   if (oriented.width < 120 || oriented.height < 120) return oriented;
@@ -80,91 +80,79 @@ img.Image _autoCropDocument(img.Image src) {
     }
   }
 
-  // 1. TOP edge: strongest horizontal edge line in upper 45%
+  // 1. TOP: scan from outside (top) inward and STOP at the FIRST paper edge
   int top = 0;
-  double bestTopScore = 0;
-  for (int y = 4; y < (h * 0.45).round(); y++) {
+  for (int y = 4; y < (h * 0.40).round(); y++) {
     int edgeCount = 0;
-    double strength = 0;
-    for (int x = (w * 0.10).round(); x < (w * 0.90).round(); x++) {
+    for (int x = (w * 0.12).round(); x < (w * 0.88).round(); x++) {
       final gy = (lum[(y + 2) * w + x] - lum[(y - 2) * w + x]).abs();
-      if (gy > 14) {
-        edgeCount++;
-        strength += gy;
-      }
+      if (gy > 10) edgeCount++;
     }
-    if (edgeCount > w * 0.28 && strength > bestTopScore) {
-      bestTopScore = strength;
+    if (edgeCount > w * 0.25) {
       top = y;
+      break;
     }
   }
 
-  // 2. BOTTOM edge: strongest horizontal edge line in lower 45%
+  // 2. BOTTOM: scan from outside (bottom) inward and STOP at the FIRST paper edge
   int bottom = h - 1;
-  double bestBottomScore = 0;
-  for (int y = h - 5; y > (h * 0.55).round(); y--) {
+  for (int y = h - 5; y > (h * 0.60).round(); y--) {
     int edgeCount = 0;
-    double strength = 0;
-    for (int x = (w * 0.10).round(); x < (w * 0.90).round(); x++) {
+    for (int x = (w * 0.12).round(); x < (w * 0.88).round(); x++) {
       final gy = (lum[(y + 2) * w + x] - lum[(y - 2) * w + x]).abs();
-      if (gy > 14) {
-        edgeCount++;
-        strength += gy;
-      }
+      if (gy > 10) edgeCount++;
     }
-    if (edgeCount > w * 0.28 && strength > bestBottomScore) {
-      bestBottomScore = strength;
+    if (edgeCount > w * 0.25) {
       bottom = y;
+      break;
     }
   }
 
   final int docH = (bottom - top).clamp(1, h);
 
-  // 3. LEFT edge: strongest vertical edge line in left 35%
+  // 3. LEFT: scan from outside (left) inward and STOP at the FIRST paper edge
   int left = 0;
-  double bestLeftScore = 0;
-  for (int x = 4; x < (w * 0.35).round(); x++) {
+  for (int x = 4; x < (w * 0.30).round(); x++) {
     int edgeCount = 0;
-    double strength = 0;
-    for (int y = top + (docH * 0.10).round();
-        y < bottom - (docH * 0.10).round();
+    for (int y = top + (docH * 0.12).round();
+        y < bottom - (docH * 0.12).round();
         y++) {
       final gx = (lum[y * w + (x + 2)] - lum[y * w + (x - 2)]).abs();
-      if (gx > 14) {
-        edgeCount++;
-        strength += gx;
-      }
+      if (gx > 10) edgeCount++;
     }
-    if (edgeCount > docH * 0.28 && strength > bestLeftScore) {
-      bestLeftScore = strength;
+    if (edgeCount > docH * 0.25) {
       left = x;
+      break;
     }
   }
 
-  // 4. RIGHT edge: strongest vertical edge line in right 35%
+  // 4. RIGHT: scan from outside (right) inward and STOP at the FIRST paper edge
   int right = w - 1;
-  double bestRightScore = 0;
-  for (int x = w - 5; x > (w * 0.65).round(); x--) {
+  for (int x = w - 5; x > (w * 0.70).round(); x--) {
     int edgeCount = 0;
-    double strength = 0;
-    for (int y = top + (docH * 0.10).round();
-        y < bottom - (docH * 0.10).round();
+    for (int y = top + (docH * 0.12).round();
+        y < bottom - (docH * 0.12).round();
         y++) {
       final gx = (lum[y * w + (x + 2)] - lum[y * w + (x - 2)]).abs();
-      if (gx > 14) {
-        edgeCount++;
-        strength += gx;
-      }
+      if (gx > 10) edgeCount++;
     }
-    if (edgeCount > docH * 0.28 && strength > bestRightScore) {
-      bestRightScore = strength;
+    if (edgeCount > docH * 0.25) {
       right = x;
+      break;
     }
   }
+
+  // Small outward safety margin (1.5%) so paper borders & header never get clipped
+  final int padX = (w * 0.015).round();
+  final int padY = (h * 0.015).round();
+  left = (left - padX).clamp(0, w - 1);
+  right = (right + padX).clamp(left + 1, w - 1);
+  top = (top - padY).clamp(0, h - 1);
+  bottom = (bottom + padY).clamp(top + 1, h - 1);
 
   final double cropWRatio = (right - left + 1) / w;
   final double cropHRatio = (bottom - top + 1) / h;
-  if (cropWRatio < 0.30 || cropHRatio < 0.30) return oriented;
+  if (cropWRatio < 0.35 || cropHRatio < 0.35) return oriented;
 
   final double scaleX = oriented.width / w;
   final double scaleY = oriented.height / h;
