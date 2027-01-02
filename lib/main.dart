@@ -196,46 +196,170 @@ Uint8List _processImage(_ProcessRequest req) {
   return output;
 }
 
-class HomeScreen extends StatefulWidget {
+class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
-  @override
-  State<HomeScreen> createState() => _HomeScreenState();
-}
-
-class _HomeScreenState extends State<HomeScreen> {
-  int _currentTab = 0;
+  void _openTool(BuildContext context, Widget screen) {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => screen),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text(
           'SnapPDF & KB',
-          style: TextStyle(fontWeight: FontWeight.w600),
+          style: TextStyle(fontWeight: FontWeight.bold),
         ),
         centerTitle: false,
       ),
-      body: IndexedStack(
-        index: _currentTab,
-        children: const [
-          PhotoCompressorTab(),
-          ImageToPdfTab(),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentTab,
-        onDestinationSelected: (index) => setState(() => _currentTab = index),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.compress_outlined),
-            selectedIcon: Icon(Icons.compress),
-            label: 'Photo KB',
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [colorScheme.primary, colorScheme.primaryContainer],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.bolt_rounded,
+                  color: Colors.white,
+                  size: 38,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'All Tools Ready Offline',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Photo compress, Auto-Crop aur PDF banana — sab ek hi screen par.',
+                        style: TextStyle(
+                          color: Colors.white.withOpacity(0.92),
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.picture_as_pdf_outlined),
-            selectedIcon: Icon(Icons.picture_as_pdf),
-            label: 'Photo to PDF',
+          const SizedBox(height: 20),
+          const Text(
+            'Saare Features',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 12),
+          GridView.count(
+            crossAxisCount: 2,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 12,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            childAspectRatio: 0.95,
+            children: [
+              _FeatureCard(
+                icon: Icons.compress_rounded,
+                color: Colors.indigo,
+                title: 'Photo KB Compress',
+                subtitle: '50, 100, 200, 500 KB (Forms ke liye)',
+                onTap: () => _openTool(
+                  context,
+                  const PhotoCompressorScreen(
+                    title: 'Photo KB Compressor',
+                    initialAutoCrop: false,
+                    compressEnabled: true,
+                  ),
+                ),
+              ),
+              _FeatureCard(
+                icon: Icons.crop_free_rounded,
+                color: Colors.teal,
+                title: 'Auto-Crop Document',
+                subtitle: 'Extra border hata kar sahi size set karo',
+                onTap: () => _openTool(
+                  context,
+                  const PhotoCompressorScreen(
+                    title: 'Auto-Crop Document',
+                    initialAutoCrop: true,
+                    compressEnabled: false,
+                  ),
+                ),
+              ),
+              _FeatureCard(
+                icon: Icons.picture_as_pdf_rounded,
+                color: Colors.deepOrange,
+                title: 'Photo to PDF',
+                subtitle: 'Multiple photos se A4 PDF banao',
+                onTap: () => _openTool(
+                  context,
+                  const ImageToPdfScreen(
+                    title: 'Photo to PDF',
+                    initialAutoCrop: true,
+                    initialCompress: false,
+                  ),
+                ),
+              ),
+              _FeatureCard(
+                icon: Icons.speed_rounded,
+                color: Colors.purple,
+                title: 'Small PDF Mode',
+                subtitle: 'Auto-Crop + kam size PDF (fast upload)',
+                onTap: () => _openTool(
+                  context,
+                  const ImageToPdfScreen(
+                    title: 'Small PDF Mode',
+                    initialAutoCrop: true,
+                    initialCompress: true,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: ListTile(
+              leading: const CircleAvatar(
+                backgroundColor: Colors.indigo,
+                child: Icon(Icons.auto_fix_high, color: Colors.white),
+              ),
+              title: const Text(
+                'Auto-Crop + KB Compress (Combo)',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: const Text(
+                'Document ko auto-crop karke seedha 100 KB ya 200 KB banao',
+              ),
+              trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+              onTap: () => _openTool(
+                context,
+                const PhotoCompressorScreen(
+                  title: 'Auto-Crop + KB Compress',
+                  initialAutoCrop: true,
+                  compressEnabled: true,
+                ),
+              ),
+            ),
           ),
         ],
       ),
@@ -243,25 +367,101 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-class PhotoCompressorTab extends StatefulWidget {
-  const PhotoCompressorTab({super.key});
+class _FeatureCard extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _FeatureCard({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
 
   @override
-  State<PhotoCompressorTab> createState() => _PhotoCompressorTabState();
+  Widget build(BuildContext context) {
+    return Card(
+      elevation: 1.5,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CircleAvatar(
+                radius: 24,
+                backgroundColor: color.withOpacity(0.14),
+                child: Icon(icon, color: color, size: 28),
+              ),
+              const Spacer(),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                subtitle,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Colors.grey.shade700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-class _PhotoCompressorTabState extends State<PhotoCompressorTab> {
+class PhotoCompressorScreen extends StatefulWidget {
+  final String title;
+  final bool initialAutoCrop;
+  final bool compressEnabled;
+
+  const PhotoCompressorScreen({
+    super.key,
+    required this.title,
+    this.initialAutoCrop = true,
+    this.compressEnabled = true,
+  });
+
+  @override
+  State<PhotoCompressorScreen> createState() => _PhotoCompressorScreenState();
+}
+
+class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
   final ImagePicker _picker = ImagePicker();
   final List<int> _presetKb = [50, 100, 200, 500];
 
   File? _originalFile;
   int _originalSize = 0;
   int _selectedTargetKb = 100;
-  bool _autoCrop = true;
+  late bool _autoCrop;
+  late bool _compress;
 
   File? _compressedFile;
   int _compressedSize = 0;
   bool _isProcessing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _autoCrop = widget.initialAutoCrop;
+    _compress = widget.compressEnabled;
+  }
 
   Future<void> _pickPhoto() async {
     final XFile? picked = await _picker.pickImage(source: ImageSource.gallery);
@@ -279,7 +479,7 @@ class _PhotoCompressorTabState extends State<PhotoCompressorTab> {
     });
   }
 
-  Future<void> _compressPhoto() async {
+  Future<void> _processPhoto() async {
     if (_originalFile == null) return;
     setState(() => _isProcessing = true);
 
@@ -291,13 +491,13 @@ class _PhotoCompressorTabState extends State<PhotoCompressorTab> {
           rawBytes,
           targetKb: _selectedTargetKb,
           autoCrop: _autoCrop,
-          compress: true,
+          compress: _compress,
         ),
       );
 
       final dir = await getTemporaryDirectory();
       final fileName =
-          'compressed_${_selectedTargetKb}kb_${DateTime.now().millisecondsSinceEpoch}.jpg';
+          'snappdf_${_compress ? "${_selectedTargetKb}kb" : "cropped"}_${DateTime.now().millisecondsSinceEpoch}.jpg';
       final outFile = File('${dir.path}/$fileName');
       await outFile.writeAsBytes(resultBytes);
 
@@ -320,7 +520,7 @@ class _PhotoCompressorTabState extends State<PhotoCompressorTab> {
     if (_compressedFile == null) return;
     await Share.shareXFiles(
       [XFile(_compressedFile!.path)],
-      text: 'Compressed with SnapPDF & KB',
+      text: 'Processed with SnapPDF & KB',
     );
   }
 
@@ -334,171 +534,198 @@ class _PhotoCompressorTabState extends State<PhotoCompressorTab> {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  '1. Photo / Document Chuno',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 12),
-                if (_originalFile != null) ...[
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: Image.file(
-                      _originalFile!,
-                      height: 180,
-                      fit: BoxFit.cover,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Original Size: ${_formatSize(_originalSize)}',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontWeight: FontWeight.w500),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-                OutlinedButton.icon(
-                  onPressed: _isProcessing ? null : _pickPhoto,
-                  icon: const Icon(Icons.photo_library_outlined),
-                  label: Text(
-                    _originalFile == null
-                        ? 'Gallery se Photo Select Karo'
-                        : 'Doosri Photo Chuno',
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  '2. Target Size Chuno (Forms & Upload ke liye)',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  children: _presetKb.map((kb) {
-                    return ChoiceChip(
-                      label: Text('$kb KB'),
-                      selected: _selectedTargetKb == kb,
-                      onSelected: _isProcessing
-                          ? null
-                          : (_) => setState(() => _selectedTargetKb = kb),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Auto-Crop Document'),
-                  subtitle: const Text(
-                    'Extra background hata kar sahi length aur height set karega',
-                  ),
-                  value: _autoCrop,
-                  onChanged: _isProcessing
-                      ? null
-                      : (val) => setState(() => _autoCrop = val),
-                ),
-                const SizedBox(height: 8),
-                FilledButton.icon(
-                  onPressed: (_originalFile == null || _isProcessing)
-                      ? null
-                      : _compressPhoto,
-                  icon: _isProcessing
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.bolt),
-                  label: Text(
-                    _isProcessing
-                        ? 'Process ho raha hai...'
-                        : 'Compress to $_selectedTargetKb KB',
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (_compressedFile != null) ...[
-          const SizedBox(height: 12),
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.title)),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
           Card(
-            color: Colors.green.shade50,
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Text(
-                    'Ready! Processed File',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.green,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: Image.file(
-                      _compressedFile!,
-                      height: 180,
-                      fit: BoxFit.contain,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Before: ${_formatSize(_originalSize)}  ->  After: ${_formatSize(_compressedSize)}',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
+                    '1. Photo / Document Chuno',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 12),
-                  FilledButton.icon(
-                    onPressed: _shareCompressed,
-                    icon: const Icon(Icons.share),
-                    label: const Text('Save ya Share Karo'),
+                  if (_originalFile != null) ...[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.file(
+                        _originalFile!,
+                        height: 180,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Original Size: ${_formatSize(_originalSize)}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontWeight: FontWeight.w500),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  OutlinedButton.icon(
+                    onPressed: _isProcessing ? null : _pickPhoto,
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: Text(
+                      _originalFile == null
+                          ? 'Gallery se Photo Select Karo'
+                          : 'Doosri Photo Chuno',
+                    ),
                   ),
                 ],
               ),
             ),
           ),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Auto-Crop Document'),
+                    subtitle: const Text(
+                      'Extra background hata kar sahi length aur height set karega',
+                    ),
+                    value: _autoCrop,
+                    onChanged: _isProcessing
+                        ? null
+                        : (val) => setState(() => _autoCrop = val),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('KB Compress Mode'),
+                    subtitle: const Text('Target KB size par compress karega'),
+                    value: _compress,
+                    onChanged: _isProcessing
+                        ? null
+                        : (val) => setState(() => _compress = val),
+                  ),
+                  if (_compress) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: _presetKb.map((kb) {
+                        return ChoiceChip(
+                          label: Text('$kb KB'),
+                          selected: _selectedTargetKb == kb,
+                          onSelected: _isProcessing
+                              ? null
+                              : (_) => setState(() => _selectedTargetKb = kb),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    onPressed: (_originalFile == null || _isProcessing)
+                        ? null
+                        : _processPhoto,
+                    icon: _isProcessing
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.bolt),
+                    label: Text(
+                      _isProcessing
+                          ? 'Process ho raha hai...'
+                          : _compress
+                              ? 'Process & Compress ($_selectedTargetKb KB)'
+                              : 'Auto-Crop Document',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_compressedFile != null) ...[
+            const SizedBox(height: 12),
+            Card(
+              color: Colors.green.shade50,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Ready! Processed File',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.green,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.file(
+                        _compressedFile!,
+                        height: 180,
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Before: ${_formatSize(_originalSize)}  ->  After: ${_formatSize(_compressedSize)}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: _shareCompressed,
+                      icon: const Icon(Icons.share),
+                      label: const Text('Save ya Share Karo'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ],
-      ],
+      ),
     );
   }
 }
 
-class ImageToPdfTab extends StatefulWidget {
-  const ImageToPdfTab({super.key});
+class ImageToPdfScreen extends StatefulWidget {
+  final String title;
+  final bool initialAutoCrop;
+  final bool initialCompress;
+
+  const ImageToPdfScreen({
+    super.key,
+    required this.title,
+    this.initialAutoCrop = true,
+    this.initialCompress = true,
+  });
 
   @override
-  State<ImageToPdfTab> createState() => _ImageToPdfTabState();
+  State<ImageToPdfScreen> createState() => _ImageToPdfScreenState();
 }
 
-class _ImageToPdfTabState extends State<ImageToPdfTab> {
+class _ImageToPdfScreenState extends State<ImageToPdfScreen> {
   final ImagePicker _picker = ImagePicker();
   final List<File> _selectedImages = [];
-  bool _autoCropPages = true;
-  bool _compressPages = true;
+  late bool _autoCropPages;
+  late bool _compressPages;
   bool _isGenerating = false;
   File? _generatedPdf;
   int _pdfSize = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _autoCropPages = widget.initialAutoCrop;
+    _compressPages = widget.initialCompress;
+  }
 
   Future<void> _pickImages() async {
     final List<XFile> picked = await _picker.pickMultiImage();
@@ -577,163 +804,167 @@ class _ImageToPdfTabState extends State<ImageToPdfTab> {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Selected Photos (${_selectedImages.length})',
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    if (_selectedImages.isNotEmpty)
-                      TextButton(
-                        onPressed: _isGenerating
-                            ? null
-                            : () => setState(() {
-                                  _selectedImages.clear();
-                                  _generatedPdf = null;
-                                }),
-                        child: const Text('Clear All'),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                if (_selectedImages.isNotEmpty) ...[
-                  SizedBox(
-                    height: 92,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: _selectedImages.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 8),
-                      itemBuilder: (context, index) {
-                        return Stack(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: Image.file(
-                                _selectedImages[index],
-                                width: 76,
-                                height: 92,
-                                fit: BoxFit.cover,
-                              ),
-                            ),
-                            Positioned(
-                              top: 2,
-                              right: 2,
-                              child: GestureDetector(
-                                onTap: () => setState(() {
-                                  _selectedImages.removeAt(index);
-                                  _generatedPdf = null;
-                                }),
-                                child: const CircleAvatar(
-                                  radius: 11,
-                                  backgroundColor: Colors.black87,
-                                  child: Icon(
-                                    Icons.close,
-                                    size: 14,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                OutlinedButton.icon(
-                  onPressed: _isGenerating ? null : _pickImages,
-                  icon: const Icon(Icons.add_photo_alternate_outlined),
-                  label: const Text('Photos Add Karo'),
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Auto-Crop Document'),
-                  subtitle: const Text(
-                    'Document ke extra borders hata kar sahi size par crop karega',
-                  ),
-                  value: _autoCropPages,
-                  onChanged: _isGenerating
-                      ? null
-                      : (val) => setState(() => _autoCropPages = val),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Small PDF Size Mode'),
-                  subtitle: const Text('PDF size kam rakhta hai (fast upload)'),
-                  value: _compressPages,
-                  onChanged: _isGenerating
-                      ? null
-                      : (val) => setState(() => _compressPages = val),
-                ),
-                const SizedBox(height: 8),
-                FilledButton.icon(
-                  onPressed: (_selectedImages.isEmpty || _isGenerating)
-                      ? null
-                      : _generatePdf,
-                  icon: _isGenerating
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.picture_as_pdf),
-                  label: Text(
-                    _isGenerating ? 'PDF ban raha hai...' : 'Create PDF',
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (_generatedPdf != null) ...[
-          const SizedBox(height: 12),
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.title)),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
           Card(
-            color: Colors.green.shade50,
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'PDF Taiyaar Hai!',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.green,
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Selected Photos (${_selectedImages.length})',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      if (_selectedImages.isNotEmpty)
+                        TextButton(
+                          onPressed: _isGenerating
+                              ? null
+                              : () => setState(() {
+                                    _selectedImages.clear();
+                                    _generatedPdf = null;
+                                  }),
+                          child: const Text('Clear All'),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (_selectedImages.isNotEmpty) ...[
+                    SizedBox(
+                      height: 92,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _selectedImages.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemBuilder: (context, index) {
+                          return Stack(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Image.file(
+                                  _selectedImages[index],
+                                  width: 76,
+                                  height: 92,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                              Positioned(
+                                top: 2,
+                                right: 2,
+                                child: GestureDetector(
+                                  onTap: () => setState(() {
+                                    _selectedImages.removeAt(index);
+                                    _generatedPdf = null;
+                                  }),
+                                  child: const CircleAvatar(
+                                    radius: 11,
+                                    backgroundColor: Colors.black87,
+                                    child: Icon(
+                                      Icons.close,
+                                      size: 14,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
                     ),
+                    const SizedBox(height: 12),
+                  ],
+                  OutlinedButton.icon(
+                    onPressed: _isGenerating ? null : _pickImages,
+                    icon: const Icon(Icons.add_photo_alternate_outlined),
+                    label: const Text('Photos Add Karo'),
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Total Pages: ${_selectedImages.length}  |  Size: ${(_pdfSize / 1024).toStringAsFixed(1)} KB',
-                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Auto-Crop Document'),
+                    subtitle: const Text(
+                      'Document ke extra borders hata kar sahi size par crop karega',
+                    ),
+                    value: _autoCropPages,
+                    onChanged: _isGenerating
+                        ? null
+                        : (val) => setState(() => _autoCropPages = val),
                   ),
-                  const SizedBox(height: 12),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Small PDF Size Mode'),
+                    subtitle:
+                        const Text('PDF size kam rakhta hai (fast upload)'),
+                    value: _compressPages,
+                    onChanged: _isGenerating
+                        ? null
+                        : (val) => setState(() => _compressPages = val),
+                  ),
+                  const SizedBox(height: 8),
                   FilledButton.icon(
-                    onPressed: _sharePdf,
-                    icon: const Icon(Icons.share),
-                    label: const Text('PDF Save ya Share Karo'),
+                    onPressed: (_selectedImages.isEmpty || _isGenerating)
+                        ? null
+                        : _generatePdf,
+                    icon: _isGenerating
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.picture_as_pdf),
+                    label: Text(
+                      _isGenerating ? 'PDF ban raha hai...' : 'Create PDF',
+                    ),
                   ),
                 ],
               ),
             ),
           ),
+          if (_generatedPdf != null) ...[
+            const SizedBox(height: 12),
+            Card(
+              color: Colors.green.shade50,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'PDF Taiyaar Hai!',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.green,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Total Pages: ${_selectedImages.length}  |  Size: ${(_pdfSize / 1024).toStringAsFixed(1)} KB',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: _sharePdf,
+                      icon: const Icon(Icons.share),
+                      label: const Text('PDF Save ya Share Karo'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ],
-      ],
+      ),
     );
   }
 }
