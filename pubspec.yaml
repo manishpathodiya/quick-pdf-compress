@@ -1,10 +1,10 @@
 name: quick_pdf_compress
-description: Offline Photo KB Compressor and Image to PDF Converter.
+description: Offline Photo KB Compressor, Document Scanner, OCR and PDF Toolkit.
 publish_to: 'none'
-version: 1.0.3+4
+version: 1.1.0+5
 
 environment:
-  sdk: '>=3.2.0 <4.0.0'
+  sdk: '>=3.3.0 <4.0.0'
 
 dependencies:
   flutter:
@@ -15,6 +15,11 @@ dependencies:
   path_provider: ^2.1.5
   share_plus: ^10.1.4
   gal: ^2.3.0
+  google_mlkit_document_scanner: ^0.7.2
+  google_mlkit_text_recognition: ^1.0.3
+  flutter_tts: ^4.2.5
+  file_picker: ^10.3.10
+  printing: ^5.14.2
 
 dev_dependencies:
   flutter_test:
