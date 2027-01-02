@@ -519,7 +519,7 @@ class _SmartScannerScreenState extends State<SmartScannerScreen> {
     try {
       final DocumentScanningResult result = await scanner.scanDocument();
       final List<String> imgs =
-          result.images.map((p) => _uriToPath(p)).toList();
+ (result.images ?? const <String>[]).map((p) => _uriToPath(p)).toList();        
       final String? pdfUri = result.pdf?.uri;
       if (!mounted) return;
       setState(() {
