@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:gal/gal.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
@@ -41,6 +43,10 @@ class _ProcessRequest {
   final bool compress;
   final DocFilter filter;
   final int rotateTurns;
+  final double trimTop;
+  final double trimBottom;
+  final double trimLeft;
+  final double trimRight;
 
   const _ProcessRequest(
     this.bytes, {
@@ -49,10 +55,14 @@ class _ProcessRequest {
     this.compress = true,
     this.filter = DocFilter.original,
     this.rotateTurns = 0,
+    this.trimTop = 0,
+    this.trimBottom = 0,
+    this.trimLeft = 0,
+    this.trimRight = 0,
   });
 }
 
-/// Smart Edge + Border Difference Auto-Crop (works even on light tables)
+/// Per-side horizontal & vertical edge-line detector (works with uneven lighting & shadows)
 img.Image _autoCropDocument(img.Image src) {
   final img.Image oriented = img.bakeOrientation(src);
   if (oriented.width < 120 || oriented.height < 120) return oriented;
@@ -62,7 +72,6 @@ img.Image _autoCropDocument(img.Image src) {
   final int w = small.width;
   final int h = small.height;
 
-  // Compute grayscale luminance grid
   final List<double> lum = List<double>.filled(w * h, 0);
   for (int y = 0; y < h; y++) {
     for (int x = 0; x < w; x++) {
@@ -71,105 +80,91 @@ img.Image _autoCropDocument(img.Image src) {
     }
   }
 
-  // Border average luminance & color
-  double bgR = 0, bgG = 0, bgB = 0;
-  int bgCount = 0;
-  for (int x = 0; x < w; x++) {
-    final pTop = small.getPixel(x, 0);
-    final pBot = small.getPixel(x, h - 1);
-    bgR += pTop.r + pBot.r;
-    bgG += pTop.g + pBot.g;
-    bgB += pTop.b + pBot.b;
-    bgCount += 2;
-  }
-  for (int y = 1; y < h - 1; y++) {
-    final pLeft = small.getPixel(0, y);
-    final pRight = small.getPixel(w - 1, y);
-    bgR += pLeft.r + pRight.r;
-    bgG += pLeft.g + pRight.g;
-    bgB += pLeft.b + pRight.b;
-    bgCount += 2;
-  }
-  bgR /= bgCount;
-  bgG /= bgCount;
-  bgB /= bgCount;
-
-  // Detect strong edges (gradient) OR color difference from border
-  bool isDocPixel(int x, int y) {
-    final p = small.getPixel(x, y);
-    final colorDiff =
-        (p.r - bgR).abs() + (p.g - bgG).abs() + (p.b - bgB).abs();
-    if (colorDiff > 42) return true;
-
-    if (x > 0 && x < w - 1 && y > 0 && y < h - 1) {
-      final gx = (lum[y * w + (x + 1)] - lum[y * w + (x - 1)]).abs();
-      final gy = (lum[(y + 1) * w + x] - lum[(y - 1) * w + x]).abs();
-      if (gx + gy > 22) return true;
-    }
-    return false;
-  }
-
+  // 1. TOP edge: strongest horizontal edge line in upper 45%
   int top = 0;
-  for (int y = 2; y < h - 2; y++) {
-    int count = 0;
-    for (int x = 2; x < w - 2; x++) {
-      if (isDocPixel(x, y)) count++;
+  double bestTopScore = 0;
+  for (int y = 4; y < (h * 0.45).round(); y++) {
+    int edgeCount = 0;
+    double strength = 0;
+    for (int x = (w * 0.10).round(); x < (w * 0.90).round(); x++) {
+      final gy = (lum[(y + 2) * w + x] - lum[(y - 2) * w + x]).abs();
+      if (gy > 14) {
+        edgeCount++;
+        strength += gy;
+      }
     }
-    if (count > w * 0.14) {
+    if (edgeCount > w * 0.28 && strength > bestTopScore) {
+      bestTopScore = strength;
       top = y;
-      break;
     }
   }
 
+  // 2. BOTTOM edge: strongest horizontal edge line in lower 45%
   int bottom = h - 1;
-  for (int y = h - 3; y >= top; y--) {
-    int count = 0;
-    for (int x = 2; x < w - 2; x++) {
-      if (isDocPixel(x, y)) count++;
+  double bestBottomScore = 0;
+  for (int y = h - 5; y > (h * 0.55).round(); y--) {
+    int edgeCount = 0;
+    double strength = 0;
+    for (int x = (w * 0.10).round(); x < (w * 0.90).round(); x++) {
+      final gy = (lum[(y + 2) * w + x] - lum[(y - 2) * w + x]).abs();
+      if (gy > 14) {
+        edgeCount++;
+        strength += gy;
+      }
     }
-    if (count > w * 0.14) {
+    if (edgeCount > w * 0.28 && strength > bestBottomScore) {
+      bestBottomScore = strength;
       bottom = y;
-      break;
     }
   }
 
+  final int docH = (bottom - top).clamp(1, h);
+
+  // 3. LEFT edge: strongest vertical edge line in left 35%
   int left = 0;
-  for (int x = 2; x < w - 2; x++) {
-    int count = 0;
-    for (int y = top; y <= bottom; y++) {
-      if (isDocPixel(x, y)) count++;
+  double bestLeftScore = 0;
+  for (int x = 4; x < (w * 0.35).round(); x++) {
+    int edgeCount = 0;
+    double strength = 0;
+    for (int y = top + (docH * 0.10).round();
+        y < bottom - (docH * 0.10).round();
+        y++) {
+      final gx = (lum[y * w + (x + 2)] - lum[y * w + (x - 2)]).abs();
+      if (gx > 14) {
+        edgeCount++;
+        strength += gx;
+      }
     }
-    if (count > (bottom - top + 1) * 0.14) {
+    if (edgeCount > docH * 0.28 && strength > bestLeftScore) {
+      bestLeftScore = strength;
       left = x;
-      break;
     }
   }
 
+  // 4. RIGHT edge: strongest vertical edge line in right 35%
   int right = w - 1;
-  for (int x = w - 3; x >= left; x--) {
-    int count = 0;
-    for (int y = top; y <= bottom; y++) {
-      if (isDocPixel(x, y)) count++;
+  double bestRightScore = 0;
+  for (int x = w - 5; x > (w * 0.65).round(); x--) {
+    int edgeCount = 0;
+    double strength = 0;
+    for (int y = top + (docH * 0.10).round();
+        y < bottom - (docH * 0.10).round();
+        y++) {
+      final gx = (lum[y * w + (x + 2)] - lum[y * w + (x - 2)]).abs();
+      if (gx > 14) {
+        edgeCount++;
+        strength += gx;
+      }
     }
-    if (count > (bottom - top + 1) * 0.14) {
+    if (edgeCount > docH * 0.28 && strength > bestRightScore) {
+      bestRightScore = strength;
       right = x;
-      break;
     }
   }
-
-  // Slight inward trim to remove outer shadow edge cleanly
-  final int trimX = (w * 0.008).round();
-  final int trimY = (h * 0.008).round();
-  left = (left + trimX).clamp(0, w - 1);
-  right = (right - trimX).clamp(left + 1, w - 1);
-  top = (top + trimY).clamp(0, h - 1);
-  bottom = (bottom - trimY).clamp(top + 1, h - 1);
 
   final double cropWRatio = (right - left + 1) / w;
   final double cropHRatio = (bottom - top + 1) / h;
-
   if (cropWRatio < 0.30 || cropHRatio < 0.30) return oriented;
-  if (cropWRatio * cropHRatio > 0.97) return oriented;
 
   final double scaleX = oriented.width / w;
   final double scaleY = oriented.height / h;
@@ -184,6 +179,25 @@ img.Image _autoCropDocument(img.Image src) {
       .clamp(1, oriented.height - origY);
 
   return img.copyCrop(oriented, x: origX, y: origY, width: origW, height: origH);
+}
+
+img.Image _applyManualTrim(
+  img.Image src,
+  double topPct,
+  double bottomPct,
+  double leftPct,
+  double rightPct,
+) {
+  if (topPct == 0 && bottomPct == 0 && leftPct == 0 && rightPct == 0) {
+    return src;
+  }
+  final int x = (src.width * leftPct).round().clamp(0, src.width - 10);
+  final int y = (src.height * topPct).round().clamp(0, src.height - 10);
+  final int rightCut = (src.width * rightPct).round();
+  final int bottomCut = (src.height * bottomPct).round();
+  final int w = (src.width - x - rightCut).clamp(10, src.width - x);
+  final int h = (src.height - y - bottomCut).clamp(10, src.height - y);
+  return img.copyCrop(src, x: x, y: y, width: w, height: h);
 }
 
 img.Image _applyFilter(img.Image src, DocFilter filter) {
@@ -217,6 +231,14 @@ Uint8List _processImage(_ProcessRequest req) {
 
   img.Image working =
       req.autoCrop ? _autoCropDocument(decoded) : img.bakeOrientation(decoded);
+
+  working = _applyManualTrim(
+    working,
+    req.trimTop,
+    req.trimBottom,
+    req.trimLeft,
+    req.trimRight,
+  );
 
   if (req.rotateTurns % 4 != 0) {
     working = img.copyRotate(working, angle: (req.rotateTurns % 4) * 90);
@@ -302,7 +324,7 @@ class HomeScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Auto-Crop, Magic Scan, Gallery Download aur PDF — sab ek hi screen par.',
+                        'Auto-Crop, Fill & Sign, Highlight, KB Compress aur PDF — sab ek hi app mein.',
                         style: TextStyle(
                           color: Colors.white.withOpacity(0.92),
                           fontSize: 13,
@@ -343,6 +365,16 @@ class HomeScreen extends StatelessWidget {
                 ),
               ),
               _FeatureCard(
+                icon: Icons.draw_rounded,
+                color: Colors.blueAccent,
+                title: 'Fill & Sign / Highlight',
+                subtitle: 'Signature, Highlighter aur Text Note lagao',
+                onTap: () => _openTool(
+                  context,
+                  const AnnotateSignScreen(),
+                ),
+              ),
+              _FeatureCard(
                 icon: Icons.compress_rounded,
                 color: Colors.indigo,
                 title: 'Photo KB Compress',
@@ -370,23 +402,34 @@ class HomeScreen extends StatelessWidget {
                   ),
                 ),
               ),
-              _FeatureCard(
-                icon: Icons.speed_rounded,
-                color: Colors.purple,
-                title: 'Small PDF Mode',
-                subtitle: 'Auto-Crop + kam size PDF (fast upload)',
-                onTap: () => _openTool(
-                  context,
-                  const ImageToPdfScreen(
-                    title: 'Small PDF Mode',
-                    initialAutoCrop: true,
-                    initialCompress: true,
-                  ),
-                ),
-              ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
+          Card(
+            child: ListTile(
+              leading: const CircleAvatar(
+                backgroundColor: Colors.purple,
+                child: Icon(Icons.speed_rounded, color: Colors.white),
+              ),
+              title: const Text(
+                'Small PDF Mode (Fast Upload)',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: const Text(
+                'Auto-Crop + kam size PDF sarkari forms ke liye',
+              ),
+              trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+              onTap: () => _openTool(
+                context,
+                const ImageToPdfScreen(
+                  title: 'Small PDF Mode',
+                  initialAutoCrop: true,
+                  initialCompress: true,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
           Card(
             child: ListTile(
               leading: const CircleAvatar(
@@ -501,6 +544,12 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
   DocFilter _selectedFilter = DocFilter.magicColor;
   int _rotateTurns = 0;
 
+  bool _showManualTrim = false;
+  double _trimTop = 0;
+  double _trimBottom = 0;
+  double _trimLeft = 0;
+  double _trimRight = 0;
+
   File? _processedFile;
   int _processedSize = 0;
   bool _isProcessing = false;
@@ -529,6 +578,10 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
       _processedFile = null;
       _processedSize = 0;
       _rotateTurns = 0;
+      _trimTop = 0;
+      _trimBottom = 0;
+      _trimLeft = 0;
+      _trimRight = 0;
     });
   }
 
@@ -547,6 +600,10 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
           compress: _compress,
           filter: _selectedFilter,
           rotateTurns: _rotateTurns,
+          trimTop: _trimTop,
+          trimBottom: _trimBottom,
+          trimLeft: _trimLeft,
+          trimRight: _trimRight,
         ),
       );
 
@@ -600,7 +657,8 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
         pw.Page(
           pageFormat: PdfPageFormat.a4,
           margin: const pw.EdgeInsets.all(16),
-          build: (_) => pw.Center(child: pw.Image(pwImage, fit: pw.BoxFit.contain)),
+          build: (_) =>
+              pw.Center(child: pw.Image(pwImage, fit: pw.BoxFit.contain)),
         ),
       );
       final pdfBytes = await pdf.save();
@@ -742,8 +800,48 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
                         icon: const Icon(Icons.rotate_right),
                         label: Text('Rotate (${(_rotateTurns % 4) * 90}°)'),
                       ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: _isProcessing
+                            ? null
+                            : () => setState(
+                                () => _showManualTrim = !_showManualTrim),
+                        icon: const Icon(Icons.crop),
+                        label: const Text('Manual Trim'),
+                      ),
                     ],
                   ),
+                  if (_showManualTrim) ...[
+                    const SizedBox(height: 10),
+                    Text('Top Cut: ${(_trimTop * 100).round()}%'),
+                    Slider(
+                      value: _trimTop,
+                      min: 0,
+                      max: 0.35,
+                      onChanged: (v) => setState(() => _trimTop = v),
+                    ),
+                    Text('Bottom Cut: ${(_trimBottom * 100).round()}%'),
+                    Slider(
+                      value: _trimBottom,
+                      min: 0,
+                      max: 0.35,
+                      onChanged: (v) => setState(() => _trimBottom = v),
+                    ),
+                    Text('Left Cut: ${(_trimLeft * 100).round()}%'),
+                    Slider(
+                      value: _trimLeft,
+                      min: 0,
+                      max: 0.35,
+                      onChanged: (v) => setState(() => _trimLeft = v),
+                    ),
+                    Text('Right Cut: ${(_trimRight * 100).round()}%'),
+                    Slider(
+                      value: _trimRight,
+                      min: 0,
+                      max: 0.35,
+                      onChanged: (v) => setState(() => _trimRight = v),
+                    ),
+                  ],
                   const Divider(height: 20),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
@@ -839,6 +937,20 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
                       label: const Text('Download to Gallery'),
                     ),
                     const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => AnnotateSignScreen(
+                              initialFile: _processedFile,
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.draw_rounded),
+                      label: const Text('Sign / Highlight / Add Note'),
+                    ),
+                    const SizedBox(height: 8),
                     Row(
                       children: [
                         Expanded(
@@ -863,6 +975,357 @@ class _PhotoCompressorScreenState extends State<PhotoCompressorScreen> {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DrawStroke {
+  final List<Offset> points;
+  final Color color;
+  final double width;
+  _DrawStroke(this.points, this.color, this.width);
+}
+
+class _TextNote {
+  String text;
+  Offset position;
+  _TextNote(this.text, this.position);
+}
+
+class _StrokePainter extends CustomPainter {
+  final List<_DrawStroke> strokes;
+  _StrokePainter(this.strokes);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final s in strokes) {
+      if (s.points.length < 2) continue;
+      final paint = Paint()
+        ..color = s.color
+        ..strokeWidth = s.width
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke;
+      final path = Path()..moveTo(s.points.first.dx, s.points.first.dy);
+      for (int i = 1; i < s.points.length; i++) {
+        path.lineTo(s.points[i].dx, s.points[i].dy);
+      }
+      canvas.drawPath(path, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _StrokePainter oldDelegate) => true;
+}
+
+class AnnotateSignScreen extends StatefulWidget {
+  final File? initialFile;
+  const AnnotateSignScreen({super.key, this.initialFile});
+
+  @override
+  State<AnnotateSignScreen> createState() => _AnnotateSignScreenState();
+}
+
+class _AnnotateSignScreenState extends State<AnnotateSignScreen> {
+  final ImagePicker _picker = ImagePicker();
+  final GlobalKey _repaintKey = GlobalKey();
+
+  File? _imageFile;
+  final List<_DrawStroke> _strokes = [];
+  final List<_TextNote> _notes = [];
+  int _toolMode = 0; // 0 = Sign/Pen, 1 = Highlighter
+  bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _imageFile = widget.initialFile;
+  }
+
+  Future<void> _pickImage() async {
+    final XFile? picked = await _picker.pickImage(source: ImageSource.gallery);
+    if (picked == null) return;
+    setState(() {
+      _imageFile = File(picked.path);
+      _strokes.clear();
+      _notes.clear();
+    });
+  }
+
+  Future<void> _addTextNoteDialog() async {
+    final controller = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add Text Note'),
+        content: TextField(
+          controller: controller,
+          decoration: const InputDecoration(hintText: 'Apna text ya date likho...'),
+          autofocus: true,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    if (text != null && text.isNotEmpty) {
+      setState(() {
+        _notes.add(_TextNote(text, const Offset(40, 40)));
+      });
+    }
+  }
+
+  Future<File?> _captureAnnotatedFile() async {
+    final boundary = _repaintKey.currentContext?.findRenderObject()
+        as RenderRepaintBoundary?;
+    if (boundary == null) return null;
+    final ui.Image image = await boundary.toImage(pixelRatio: 2.5);
+    final ByteData? byteData =
+        await image.toByteData(format: ui.ImageByteFormat.png);
+    if (byteData == null) return null;
+    final dir = await getTemporaryDirectory();
+    final file = File(
+      '${dir.path}/SnapPDF_Signed_${DateTime.now().millisecondsSinceEpoch}.png',
+    );
+    await file.writeAsBytes(byteData.buffer.asUint8List());
+    return file;
+  }
+
+  Future<void> _saveToGallery() async {
+    if (_imageFile == null) return;
+    setState(() => _isSaving = true);
+    try {
+      final file = await _captureAnnotatedFile();
+      if (file != null) {
+        await Gal.putImage(file.path, album: 'SnapPDF');
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Signed document Gallery mein save ho gaya!'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  Future<void> _exportPdf() async {
+    if (_imageFile == null) return;
+    setState(() => _isSaving = true);
+    try {
+      final file = await _captureAnnotatedFile();
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      final pdf = pw.Document();
+      final pwImg = pw.MemoryImage(bytes);
+      pdf.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(16),
+          build: (_) => pw.Center(child: pw.Image(pwImg, fit: pw.BoxFit.contain)),
+        ),
+      );
+      final dir = await getTemporaryDirectory();
+      final pdfFile = File(
+        '${dir.path}/SnapPDF_Signed_${DateTime.now().millisecondsSinceEpoch}.pdf',
+      );
+      await pdfFile.writeAsBytes(await pdf.save());
+      await Share.shareXFiles([XFile(pdfFile.path)], text: 'Signed PDF');
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('PDF Error: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Fill & Sign / Highlight'),
+        actions: [
+          if (_strokes.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.undo),
+              tooltip: 'Undo',
+              onPressed: () => setState(() => _strokes.removeLast()),
+            ),
+          if (_strokes.isNotEmpty || _notes.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.delete_outline),
+              tooltip: 'Clear All',
+              onPressed: () => setState(() {
+                _strokes.clear();
+                _notes.clear();
+              }),
+            ),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (_imageFile == null)
+            Expanded(
+              child: Center(
+                child: FilledButton.icon(
+                  onPressed: _pickImage,
+                  icon: const Icon(Icons.photo_library_outlined),
+                  label: const Text('Document Photo Select Karo'),
+                ),
+              ),
+            )
+          else
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: RepaintBoundary(
+                      key: _repaintKey,
+                      child: GestureDetector(
+                        onPanStart: (details) {
+                          setState(() {
+                            _strokes.add(
+                              _DrawStroke(
+                                [details.localPosition],
+                                _toolMode == 0
+                                    ? Colors.indigo.shade900
+                                    : Colors.yellow.withOpacity(0.45),
+                                _toolMode == 0 ? 3.0 : 16.0,
+                              ),
+                            );
+                          });
+                        },
+                        onPanUpdate: (details) {
+                          setState(() {
+                            _strokes.last.points.add(details.localPosition);
+                          });
+                        },
+                        child: Stack(
+                          children: [
+                            Image.file(_imageFile!, fit: BoxFit.contain),
+                            Positioned.fill(
+                              child: CustomPaint(
+                                painter: _StrokePainter(_strokes),
+                              ),
+                            ),
+                            ..._notes.map((note) {
+                              return Positioned(
+                                left: note.position.dx,
+                                top: note.position.dy,
+                                child: GestureDetector(
+                                  onPanUpdate: (d) {
+                                    setState(() {
+                                      note.position += d.delta;
+                                    });
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.amber.shade100
+                                          .withOpacity(0.9),
+                                      border: Border.all(
+                                        color: Colors.indigo,
+                                        width: 1,
+                                      ),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      note.text,
+                                      style: const TextStyle(
+                                        color: Colors.black,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (_imageFile != null)
+            SafeArea(
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade100,
+                  border: Border(top: BorderSide(color: Colors.grey.shade300)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Sign / Pen'),
+                          selected: _toolMode == 0,
+                          onSelected: (_) => setState(() => _toolMode = 0),
+                        ),
+                        ChoiceChip(
+                          label: const Text('Highlighter'),
+                          selected: _toolMode == 1,
+                          onSelected: (_) => setState(() => _toolMode = 1),
+                        ),
+                        ActionChip(
+                          avatar: const Icon(Icons.text_fields, size: 18),
+                          label: const Text('Add Text'),
+                          onPressed: _addTextNoteDialog,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: _isSaving ? null : _saveToGallery,
+                            icon: const Icon(Icons.download_rounded),
+                            label: const Text('Download'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _isSaving ? null : _exportPdf,
+                            icon: const Icon(Icons.picture_as_pdf),
+                            label: const Text('Save PDF'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
     );
